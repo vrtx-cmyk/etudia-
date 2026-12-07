@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isInAppBrowser, isIosDevice } from './push.ts';
+import { extractFunctionErrorMessage, isInAppBrowser, isIosDevice } from './push.ts';
 
 test('isInAppBrowser detects Instagram, Facebook, TikTok and Android WebView', () => {
   assert.equal(
@@ -42,4 +42,19 @@ test('isIosDevice detects iPhone, iPad and iPadOS desktop UA', () => {
   assert.equal(isIosDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 5), true);
   assert.equal(isIosDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)', 0), false);
   assert.equal(isIosDevice('Mozilla/5.0 (Linux; Android 14; Pixel 8)', 5), false);
+});
+
+test('extractFunctionErrorMessage reads JSON error body from error.context Response', async () => {
+  const response = new Response(
+    JSON.stringify({ error: 'Missing Supabase secret(s): VAPID_PRIVATE_KEY' }),
+    { status: 500, headers: { 'Content-Type': 'application/json' } },
+  );
+  const invokeErr = {
+    name: 'FunctionsHttpError',
+    message: 'Edge Function returned a non-2xx status code',
+    context: response,
+  };
+
+  const msg = await extractFunctionErrorMessage(invokeErr, 'Fallback');
+  assert.equal(msg, 'Missing Supabase secret(s): VAPID_PRIVATE_KEY');
 });

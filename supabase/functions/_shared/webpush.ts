@@ -29,7 +29,8 @@ export interface SendPushResult {
 const textEncoder = new TextEncoder();
 
 export function base64UrlToBytes(input: string): Uint8Array {
-  const normalized = input.replaceAll('-', '+').replaceAll('_', '/');
+  const cleaned = input.trim().replace(/^["']|["']$/g, '').replace(/=+$/, '');
+  const normalized = cleaned.replace(/-/g, '+').replace(/_/g, '/');
   const padding = '='.repeat((4 - (normalized.length % 4)) % 4);
   const binary = atob(normalized + padding);
   const bytes = new Uint8Array(binary.length);
@@ -44,7 +45,7 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 1) {
     binary += String.fromCharCode(bytes[i]);
   }
-  return btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 }
 
 function concatBytes(...chunks: Uint8Array[]): Uint8Array {
@@ -90,6 +91,40 @@ async function hkdfExpand(
   return okm.slice(0, length);
 }
 
+export function validateVapidConfig(vapid: VapidConfig): string | null {
+  const missing: string[] = [];
+  if (!vapid.publicKey.trim()) missing.push('VAPID_PUBLIC_KEY');
+  if (!vapid.privateKey.trim()) missing.push('VAPID_PRIVATE_KEY');
+  if (!vapid.subject.trim()) missing.push('VAPID_SUBJECT');
+  if (missing.length > 0) {
+    return `Missing Supabase secret(s): ${missing.join(', ')}`;
+  }
+
+  if (!vapid.subject.startsWith('mailto:') && !vapid.subject.startsWith('https://')) {
+    return 'Invalid VAPID_SUBJECT: must start with "mailto:" or "https://"';
+  }
+
+  try {
+    const pubBytes = base64UrlToBytes(vapid.publicKey);
+    if (pubBytes.length !== 65 || pubBytes[0] !== 4) {
+      return `Invalid VAPID_PUBLIC_KEY format (got ${pubBytes.length} bytes, expected 65-byte uncompressed P-256 key)`;
+    }
+  } catch (err) {
+    return `Invalid VAPID_PUBLIC_KEY encoding: ${err instanceof Error ? err.message : String(err)}`;
+  }
+
+  try {
+    const privBytes = base64UrlToBytes(vapid.privateKey);
+    if (privBytes.length !== 32) {
+      return `Invalid VAPID_PRIVATE_KEY format (got ${privBytes.length} bytes, expected 32-byte P-256 private key)`;
+    }
+  } catch (err) {
+    return `Invalid VAPID_PRIVATE_KEY encoding: ${err instanceof Error ? err.message : String(err)}`;
+  }
+
+  return null;
+}
+
 export async function createVapidJwt(
   endpoint: string,
   vapid: VapidConfig,
@@ -115,8 +150,14 @@ export async function createVapidJwt(
     throw new Error('Invalid VAPID_PUBLIC_KEY format (expected 65-byte uncompressed P-256 key)');
   }
 
+  const privBytes = base64UrlToBytes(vapid.privateKey);
+  if (privBytes.length !== 32) {
+    throw new Error('Invalid VAPID_PRIVATE_KEY format (expected 32-byte P-256 private key)');
+  }
+
   const x = bytesToBase64Url(pubBytes.slice(1, 33));
   const y = bytesToBase64Url(pubBytes.slice(33, 65));
+  const d = bytesToBase64Url(privBytes);
 
   const signingKey = await crypto.subtle.importKey(
     'jwk',
@@ -125,7 +166,7 @@ export async function createVapidJwt(
       crv: 'P-256',
       x,
       y,
-      d: vapid.privateKey,
+      d,
       ext: true,
     },
     { name: 'ECDSA', namedCurve: 'P-256' },
@@ -243,6 +284,7 @@ export async function sendWebPush(
   payload: WebPushPayload,
   vapid: VapidConfig,
 ): Promise<SendPushResult> {
+  const normalizedPubKey = bytesToBase64Url(base64UrlToBytes(vapid.publicKey));
   const jwt = await createVapidJwt(subscription.endpoint, vapid);
   const bodyBytes = await encryptWebPushPayload(
     JSON.stringify(payload),
@@ -253,7 +295,7 @@ export async function sendWebPush(
   const response = await fetch(subscription.endpoint, {
     method: 'POST',
     headers: {
-      Authorization: `vapid t=${jwt}, k=${vapid.publicKey}`,
+      Authorization: `vapid t=${jwt}, k=${normalizedPubKey}`,
       'Content-Encoding': 'aes128gcm',
       'Content-Type': 'application/octet-stream',
       TTL: '86400',
@@ -267,10 +309,11 @@ export async function sendWebPush(
   }
 
   const errText = await response.text().catch(() => '');
+  const detail = errText.trim() || response.statusText || 'Empty response body';
   return {
     ok: false,
     status: response.status,
     expired: response.status === 404 || response.status === 410,
-    error: `Push ${response.status}: ${errText}`,
+    error: `Push service error (${response.status}): ${detail}`,
   };
 }

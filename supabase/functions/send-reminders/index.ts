@@ -1,6 +1,8 @@
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
+import { createClient } from 'npm:@supabase/supabase-js@2.49.1';
+import { corsHeaders, jsonResponse, stripWrappingQuotes } from '../_shared/cors.ts';
 import {
   sendWebPush,
+  validateVapidConfig,
   type PushSubscriptionRecord,
   type VapidConfig,
   type WebPushPayload,
@@ -9,11 +11,6 @@ import {
 const APP_NAME = 'Etudia';
 const DEFAULT_TIMEZONE = 'Africa/Casablanca';
 const EXAM_REMINDER_DAYS = new Set([7, 3, 1]);
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
 
 interface ProfileInfo {
   timezone: string;
@@ -166,51 +163,51 @@ function formatShortFrenchDate(isoDate: string): string {
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+    return new Response('ok', { status: 200, headers: corsHeaders });
   }
 
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  const vapidPublicKey = (Deno.env.get('VAPID_PUBLIC_KEY') ?? '').trim();
-  const vapidPrivateKey = (Deno.env.get('VAPID_PRIVATE_KEY') ?? '').trim();
-  const vapidSubject = (Deno.env.get('VAPID_SUBJECT') ?? '').trim();
+  try {
+    const supabaseUrl = stripWrappingQuotes(Deno.env.get('SUPABASE_URL'));
+    const serviceRoleKey = stripWrappingQuotes(Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'));
 
-  if (!supabaseUrl || !serviceRoleKey) {
-    return new Response(
-      JSON.stringify({ error: 'Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY' }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-    );
-  }
-
-  const url = new URL(req.url);
-  let dryRun = url.searchParams.get('dryRun') === 'true';
-
-  if (req.method === 'POST') {
-    try {
-      const body = await req.json();
-      if (body && typeof body === 'object' && body.dryRun === true) {
-        dryRun = true;
-      }
-    } catch {
-      // Empty or non-JSON body is valid for scheduled cron invocations.
+    if (!supabaseUrl) {
+      const msg = 'Missing SUPABASE_URL secret on server';
+      console.error('[send-reminders]', msg);
+      return jsonResponse({ error: msg }, 500);
     }
-  }
+    if (!serviceRoleKey) {
+      const msg = 'Missing SUPABASE_SERVICE_ROLE_KEY secret on server';
+      console.error('[send-reminders]', msg);
+      return jsonResponse({ error: msg }, 500);
+    }
 
-  if (!dryRun && (!vapidPublicKey || !vapidPrivateKey || !vapidSubject)) {
-    return new Response(
-      JSON.stringify({
-        error:
-          'Missing VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, or VAPID_SUBJECT in Supabase secrets',
-      }),
-      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } },
-    );
-  }
+    const url = new URL(req.url);
+    let dryRun = url.searchParams.get('dryRun') === 'true';
 
-  const vapid: VapidConfig = {
-    publicKey: vapidPublicKey,
-    privateKey: vapidPrivateKey,
-    subject: vapidSubject,
-  };
+    if (req.method === 'POST') {
+      try {
+        const body = await req.json();
+        if (body && typeof body === 'object' && body.dryRun === true) {
+          dryRun = true;
+        }
+      } catch {
+        // Empty or non-JSON body is valid for scheduled cron invocations.
+      }
+    }
+
+    const vapid: VapidConfig = {
+      publicKey: stripWrappingQuotes(Deno.env.get('VAPID_PUBLIC_KEY')),
+      privateKey: stripWrappingQuotes(Deno.env.get('VAPID_PRIVATE_KEY')),
+      subject: stripWrappingQuotes(Deno.env.get('VAPID_SUBJECT')),
+    };
+
+    if (!dryRun) {
+      const vapidError = validateVapidConfig(vapid);
+      if (vapidError) {
+        console.error('[send-reminders]', vapidError);
+        return jsonResponse({ error: vapidError }, 500);
+      }
+    }
 
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, {
     auth: { autoRefreshToken: false, persistSession: false },
@@ -234,10 +231,8 @@ Deno.serve(async (req: Request) => {
     .lte('remind_at', nowIso);
 
   if (tasksErr) {
-    return new Response(JSON.stringify({ error: tasksErr.message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    console.error('[send-reminders] tasks query error:', tasksErr);
+    return jsonResponse({ error: tasksErr.message }, 500);
   }
 
   const utcToday = getDateInTimezone(now, 'UTC');
@@ -253,10 +248,8 @@ Deno.serve(async (req: Request) => {
     .lte('exam_date', windowEnd);
 
   if (examsErr) {
-    return new Response(JSON.stringify({ error: examsErr.message }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    console.error('[send-reminders] exams query error:', examsErr);
+    return jsonResponse({ error: examsErr.message }, 500);
   }
 
   const taskList = (dueTasks ?? []) as unknown as TaskRow[];
@@ -278,10 +271,8 @@ Deno.serve(async (req: Request) => {
       .in('user_id', userIds);
 
     if (subsErr) {
-      return new Response(JSON.stringify({ error: subsErr.message }), {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      console.error('[send-reminders] push_subscriptions query error:', subsErr);
+      return jsonResponse({ error: subsErr.message }, 500);
     }
 
     for (const row of (subsData ?? []) as PushSubscriptionRecord[]) {
@@ -302,14 +293,23 @@ Deno.serve(async (req: Request) => {
 
     for (const sub of subs) {
       if (expiredSubIds.has(sub.id)) continue;
-      const res = await sendWebPush(sub, payload, vapid);
-      if (res.ok) {
-        sentCount += 1;
-      } else {
-        if (res.expired) {
-          expiredSubIds.add(sub.id);
+      try {
+        const res = await sendWebPush(sub, payload, vapid);
+        if (res.ok) {
+          sentCount += 1;
+        } else {
+          if (res.expired) {
+            expiredSubIds.add(sub.id);
+          }
+          if (res.error) {
+            console.error('[send-reminders] Push failure:', sub.endpoint, res.error);
+            errors.push(res.error);
+          }
         }
-        if (res.error) errors.push(res.error);
+      } catch (pushErr) {
+        const msg = pushErr instanceof Error ? pushErr.message : String(pushErr);
+        console.error('[send-reminders] sendWebPush threw:', sub.endpoint, pushErr);
+        errors.push(msg);
       }
     }
 
@@ -415,10 +415,8 @@ Deno.serve(async (req: Request) => {
       .in('exam_id', examIds);
 
     if (sentErr) {
-      return new Response(JSON.stringify({ error: sentErr.message }), {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      console.error('[send-reminders] exam_reminders_sent query error:', sentErr);
+      return jsonResponse({ error: sentErr.message }, 500);
     }
 
     for (const row of sentRows ?? []) {
@@ -537,18 +535,20 @@ Deno.serve(async (req: Request) => {
       .in('id', deletedSubscriptionIds);
   }
 
-  return new Response(
-    JSON.stringify({
+  return jsonResponse(
+    {
       dryRun,
       now: nowIso,
       tasks: taskResults,
       exams: examResults,
       deletedSubscriptions: deletedSubscriptionIds.length,
       skipped,
-    }),
-    {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     },
+    200,
   );
+  } catch (err) {
+    console.error('[send-reminders] Unhandled exception:', err);
+    const msg = err instanceof Error ? err.message : String(err);
+    return jsonResponse({ error: `Unhandled server error: ${msg}` }, 500);
+  }
 });

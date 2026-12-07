@@ -4,6 +4,7 @@ import {
   bytesToBase64Url,
   createVapidJwt,
   encryptWebPushPayload,
+  validateVapidConfig,
 } from '../../supabase/functions/_shared/webpush.ts';
 
 async function generateTestEcP256() {
@@ -59,4 +60,28 @@ test('encryptWebPushPayload builds aes128gcm binary header and ciphertext', asyn
   assert.equal(body[20], 65);
   const rs = new DataView(body.buffer, body.byteOffset + 16, 4).getUint32(0, false);
   assert.equal(rs, 4096);
+});
+
+test('validateVapidConfig detects missing secrets, bad subject, and accepts valid config', async () => {
+  const keys = await generateTestEcP256();
+  assert.equal(
+    validateVapidConfig({ publicKey: '', privateKey: keys.privateKey, subject: '' }),
+    'Missing Supabase secret(s): VAPID_PUBLIC_KEY, VAPID_SUBJECT',
+  );
+  assert.equal(
+    validateVapidConfig({
+      publicKey: keys.publicKey,
+      privateKey: keys.privateKey,
+      subject: 'contact@etudia.ma',
+    }),
+    'Invalid VAPID_SUBJECT: must start with "mailto:" or "https://"',
+  );
+  assert.equal(
+    validateVapidConfig({
+      publicKey: keys.publicKey,
+      privateKey: keys.privateKey,
+      subject: 'mailto:contact@etudia.ma',
+    }),
+    null,
+  );
 });

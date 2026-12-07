@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { pushConfig } from '../lib/config';
 import {
   arrayBufferToBase64Url,
+  extractFunctionErrorMessage,
   isIosNotInstalled,
   isPushSupported,
   urlBase64ToUint8Array,
@@ -180,15 +181,25 @@ export function usePushNotifications(userId: string | undefined) {
     try {
       const { data, error: invokeErr } = await supabase.functions.invoke('send-test-push');
       if (invokeErr) {
-        setError(invokeErr.message);
+        const detailedError = await extractFunctionErrorMessage(
+          invokeErr,
+          t.settings.testPushFailed,
+        );
+        setError(detailedError);
         return;
       }
 
-      const sent = (data as { sent?: number } | null)?.sent ?? 0;
+      const payload = data as { sent?: number; error?: string; errors?: string[] } | null;
+      const sent = payload?.sent ?? 0;
       if (sent > 0) {
         setStatusMessage(t.settings.testPushSent);
       } else {
-        setError(t.settings.testPushFailed);
+        setError(
+          payload?.error ||
+            (Array.isArray(payload?.errors) && payload.errors.length > 0
+              ? payload.errors.join(' | ')
+              : t.settings.testPushFailed),
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : t.settings.testPushFailed);
