@@ -1,3 +1,9 @@
+export const authConfig = {
+  siteUrl: ((import.meta.env.VITE_SITE_URL as string | undefined) ?? '')
+    .trim()
+    .replace(/\/+$/, ''),
+};
+
 export const paymentConfig = {
   adminWhatsapp: ((import.meta.env.VITE_ADMIN_WHATSAPP as string | undefined) ?? '').replace(
     /\D/g,

@@ -9,6 +9,7 @@ Never put `SUPABASE_SERVICE_ROLE_KEY` or `VAPID_PRIVATE_KEY` in frontend env var
 | --- | --- | --- |
 | `VITE_SUPABASE_URL` | `.env` / Vercel | Your Supabase Project URL (`https://<PROJECT_REF>.supabase.co`) |
 | `VITE_SUPABASE_ANON_KEY` | `.env` / Vercel | Your Supabase `anon` public key |
+| `VITE_SITE_URL` | `.env` / Vercel | Production URL for auth confirmation redirects (`emailRedirectTo`), e.g. `https://your-app.vercel.app` |
 | `VITE_ADMIN_WHATSAPP` | `.env` / Vercel | Admin WhatsApp number in international digits only (e.g. `212612345678`) |
 | `VITE_PRICE_LABEL` | `.env` / Vercel | Displayed price label (e.g. `49 DH / an`) |
 | `VITE_SCHOOL_YEAR_END` | `.env` / Vercel | End of school year date (`YYYY-MM-DD`, e.g. `2027-06-30`) |
@@ -150,6 +151,7 @@ npm run dev
 4. Add Environment Variables in Vercel:
    - `VITE_SUPABASE_URL`
    - `VITE_SUPABASE_ANON_KEY`
+   - `VITE_SITE_URL` (your Vercel production URL, e.g. `https://your-app.vercel.app`)
    - `VITE_ADMIN_WHATSAPP`
    - `VITE_PRICE_LABEL`
    - `VITE_SCHOOL_YEAR_END`

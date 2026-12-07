@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
+import { authConfig } from '../lib/config';
 import { supabase } from '../lib/supabase';
 
 interface AuthState {
@@ -54,10 +55,13 @@ export function useAuth() {
   const signUp = useCallback(
     async (firstName: string, whatsapp: string, email: string, password: string) => {
       if (!supabase) throw new Error('Supabase not configured');
+      const emailRedirectTo = authConfig.siteUrl || window.location.origin;
+
       return supabase.auth.signUp({
         email,
         password,
         options: {
+          emailRedirectTo,
           data: {
             first_name: firstName.trim(),
             whatsapp: whatsapp.trim(),
